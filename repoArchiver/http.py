@@ -6,6 +6,7 @@ import json
 import os
 import random
 import socket
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -91,6 +92,7 @@ class HttpOptions:
 
 # host -> monotonic timestamp of the last request
 _LAST_REQUEST: dict[str, float] = {}
+_THROTTLE_LOCK = threading.Lock()
 
 
 def reset_throttle() -> None:
@@ -102,11 +104,12 @@ def reset_throttle() -> None:
 def _throttle(host: str, options: HttpOptions) -> None:
     if options.min_interval <= 0 or not host:
         return
-    now = time.monotonic()
-    wait = _LAST_REQUEST.get(host, 0.0) + options.min_interval - now
-    if wait > 0:
-        time.sleep(min(wait, options.min_interval))
-    _LAST_REQUEST[host] = time.monotonic()
+    with _THROTTLE_LOCK:
+        now = time.monotonic()
+        wait = _LAST_REQUEST.get(host, 0.0) + options.min_interval - now
+        if wait > 0:
+            time.sleep(min(wait, options.min_interval))
+        _LAST_REQUEST[host] = time.monotonic()
 
 
 def _open(request: urllib.request.Request, options: HttpOptions) -> Any:

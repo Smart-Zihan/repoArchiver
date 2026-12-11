@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-import shutil
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -11,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from . import layout, progress
-from .bundle import create_bundle, git, list_heads
+from .bundle import create_bundle, git, list_heads, remove_tree
 from .errors import ArchiveError, GitError, warn
 from .i18n import tr
 
@@ -187,7 +186,7 @@ def materialize(
 
     if target.exists():
         if force:
-            shutil.rmtree(target)
+            remove_tree(target, strict=True)
         elif any(target.iterdir()):
             raise ArchiveError(f'destination "{target}" is not empty')
         else:
@@ -229,7 +228,7 @@ def verify_chain(entries: list[BundleEntry]) -> list[str]:
         problems.append(f"bundle chain cannot be restored: {exc}")
         return problems
     finally:
-        shutil.rmtree(scratch, ignore_errors=True)
+        remove_tree(scratch)
 
     return problems
 
@@ -290,7 +289,7 @@ def compact(
         ]
         create_bundle(scratch, archive / BASE_NAME, names)
     finally:
-        shutil.rmtree(scratch, ignore_errors=True)
+        remove_tree(scratch)
 
     remove_incrementals(archive, keep_base=True)
     updated = dict(meta)

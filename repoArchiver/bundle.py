@@ -3,17 +3,50 @@
 from __future__ import annotations
 
 import os
+import re
 import shutil
+import stat
 import subprocess
+import time
 from collections import deque
 from pathlib import Path
 
 from . import progress
-from .errors import ArchiveError, GitError
+from .errors import ArchiveError, GitError, warn
 from .i18n import tr
 
 GIT = "git"
 _TAIL_LINES = 40
+STAGING_MAX_AGE = 3600.0  # a staging clone untouched for an hour is stale
+
+
+def _clear_readonly(root: Path) -> None:
+    """Make every entry under root writable."""
+
+    for path in root.rglob("*"):
+        try:
+            os.chmod(path, os.stat(path).st_mode | stat.S_IWRITE)
+        except OSError:
+            continue
+
+
+def remove_tree(path: str | os.PathLike[str], *, strict: bool = False) -> None:
+    """Delete a directory, including read-only files such as git pack files."""
+
+    target = Path(path)
+    if not target.exists():
+        return
+    try:
+        shutil.rmtree(target)
+        return
+    except OSError:
+        if not target.exists():
+            return
+    _clear_readonly(target)
+    if strict:
+        shutil.rmtree(target)
+    else:
+        remove_tree(target)
 
 
 def _environment(extra_env: dict[str, str] | None = None) -> dict[str, str]:
@@ -37,14 +70,15 @@ def _progress_args(args: list[str]) -> list[str]:
     return args
 
 
-def _split_line(buffer: bytes) -> tuple[bytes, bytes] | None:
-    """Split buffer at the first CR or LF; return None if incomplete."""
+def _split_line(buffer: bytes) -> tuple[bytes, bytes, bool] | None:
+    """Split buffer at the first CR or LF into (line, rest, ends_with_newline)."""
 
     positions = [index for index in (buffer.find(b"\r"), buffer.find(b"\n")) if index >= 0]
     if not positions:
         return None
     cut = min(positions)
-    return buffer[:cut], buffer[cut + 1 :]
+    ends_with_newline = buffer[cut : cut + 1] == b"\n"
+    return buffer[:cut], buffer[cut + 1 :], ends_with_newline
 
 
 def _run_streaming(
@@ -86,12 +120,13 @@ def _run_streaming(
                 split = _split_line(buffer)
                 if split is None:
                     break
-                raw, buffer = split
+                raw, buffer, final = split
                 line = raw.decode("utf-8", "replace")
                 if line.strip():
-                    collected.append(line)
-                    tail.append(line)
-                    reporter.git(line)
+                    if final:
+                        collected.append(line)
+                        tail.append(line)
+                    reporter.git(line, final=final)
         if buffer:
             line = buffer.decode("utf-8", "replace")
             if line.strip():
@@ -232,6 +267,20 @@ def rev_parse_commit(repo: str | os.PathLike[str], revision: str) -> str | None:
     return value or None
 
 
+def ref_objects(repo: str | os.PathLike[str], refs: list[str]) -> dict[str, str]:
+    """Return the object each ref points at, annotated tag objects included."""
+
+    if not refs:
+        return {}
+    proc = git(["for-each-ref", "--format=%(objectname) %(refname)", *refs], cwd=repo)
+    found: dict[str, str] = {}
+    for line in proc.stdout.splitlines():
+        parts = line.strip().split(None, 1)
+        if len(parts) == 2 and parts[1].strip():
+            found[parts[1].strip()] = parts[0].strip()
+    return found
+
+
 def _link_or_copy(source: str, target: str) -> str:
     try:
         os.link(source, target)
@@ -259,33 +308,120 @@ def _git_dir_of(repo: str | os.PathLike[str]) -> Path | None:
     return None
 
 
+def _origin_url(repo: str | os.PathLike[str]) -> str | None:
+    """Return the origin URL recorded in a mirror."""
+
+    proc = git(["remote", "get-url", "origin"], cwd=repo, check=False)
+    if proc.returncode != 0:
+        return None
+    value = proc.stdout.strip()
+    return value or None
+
+
+def _refresh_mirror(repo: str | os.PathLike[str], target: Path) -> bool:
+    """Fetch new objects into an existing mirror; returns whether it could be reused."""
+
+    if not (target / "HEAD").is_file():
+        return False
+    if _origin_url(target) != str(repo):
+        return False
+
+    with progress.long_stage(
+        tr("fetching updates into the work mirror of {source}", source=str(repo))
+    ):
+        fetch = git(
+            ["fetch", "--prune", "--prune-tags", "origin"],
+            cwd=target,
+            check=False,
+            stream=True,
+        )
+    if fetch.returncode == 0:
+        return True
+    warn(
+        tr(
+            "cannot refresh the work mirror of {source}; cloning it again",
+            source=str(repo),
+        )
+    )
+    return False
+
+
+def stale_mirrors(root: str | os.PathLike[str], archive_id: str) -> list[Path]:
+    """Return per-run mirror directories left by earlier versions."""
+
+    base = Path(root)
+    if not base.is_dir():
+        return []
+    pattern = re.compile(rf"{re.escape(archive_id)}-[0-9a-f]{{8}}")
+    return sorted(
+        path for path in base.iterdir() if path.is_dir() and pattern.fullmatch(path.name)
+    )
+
+
+def leftover_staging(root: str | os.PathLike[str], archive_id: str) -> list[Path]:
+    """Return staging directories of mirror clones that never finished."""
+
+    base = Path(root)
+    if not base.is_dir():
+        return []
+    pattern = re.compile(rf"\.{re.escape(archive_id)}\.\d+\.tmp")
+    return sorted(
+        path for path in base.iterdir() if path.is_dir() and pattern.fullmatch(path.name)
+    )
+
+
+def staging_age(path: str | os.PathLike[str]) -> float:
+    """Seconds since anything inside a staging directory was written."""
+
+    base = Path(path)
+    try:
+        newest = base.stat().st_mtime
+    except OSError:
+        return 0.0
+    for child in base.rglob("*"):
+        try:
+            newest = max(newest, child.stat().st_mtime)
+        except OSError:
+            continue
+    return time.time() - newest
+
+
 def mirror_source(
     repo: str | os.PathLike[str],
     dest: str | os.PathLike[str],
     *,
     copy_objects: bool = False,
+    reuse: bool = False,
 ) -> None:
-    """Copy a local repository into a private working mirror at dest."""
+    """Copy a local or remote repository into a working mirror at dest."""
 
     target = Path(dest)
+    clone: subprocess.CompletedProcess[str] | None = None
     if not copy_objects:
+        if reuse and _refresh_mirror(repo, target):
+            return
+        staging = target.with_name(f".{target.name}.{os.getpid()}.tmp")
+        remove_tree(staging)
         with progress.long_stage(tr("cloning {source} into a work mirror", source=str(repo))):
             clone = git(
-                ["clone", "--mirror", "--quiet", "--", str(repo), str(target)],
+                ["clone", "--mirror", "--quiet", "--", str(repo), str(staging)],
                 check=False,
                 stream=True,
             )
         if clone.returncode == 0:
+            remove_tree(target)
+            os.replace(staging, target)
             return
+        remove_tree(staging)
 
     git_dir = _git_dir_of(repo)
     if git_dir is None:
         detail = ""
-        if not copy_objects:
+        if clone is not None:
             detail = (clone.stderr or clone.stdout or "").strip()
         raise GitError(f"cannot create a mirror of \"{repo}\": {detail or 'not a git repository'}")
 
-    shutil.rmtree(target, ignore_errors=True)
+    remove_tree(target)
     target.mkdir(parents=True, exist_ok=True)
     with progress.long_stage(tr("copying the git directory of {source}", source=str(repo))):
         shutil.copytree(git_dir, target, dirs_exist_ok=True, copy_function=_link_or_copy)

@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 
 from . import tags
-from .bundle import create_bundle, git
+from .bundle import create_bundle, git, ref_objects
 from .cutoff import Cutoff
 from .errors import ArchiveError, warn
 
@@ -187,10 +187,15 @@ def build_rewritten_bundle(
     refs: list[tuple[str, str]],
     cutoff: Cutoff,
 ) -> RewriteResult:
-    """Rewrite the refs of repo and write a bundle containing only the new ones."""
+    """Write a bundle of the rewritten refs, then put the originals back."""
 
+    originals = ref_objects(repo, [ref for _commit, ref in refs])
     result = rewrite_repo(repo, refs, cutoff)
-    create_bundle(repo, out_path, [ref for _commit, ref in result.refs])
+    try:
+        create_bundle(repo, out_path, [ref for _commit, ref in result.refs])
+    finally:
+        for ref, commit in result.old_tips.items():
+            git(["update-ref", ref, originals.get(ref, commit)], cwd=repo, check=False)
     return result
 
 

@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from . import chain, layout
-from .bundle import git
+from .bundle import git, remove_tree
 from .errors import (
     AmbiguousRef,
     ArchiveError,
@@ -86,7 +86,7 @@ def _prepare_dest(dest: str | Path, force: bool) -> Path:
                         target=target,
                     )
                 )
-            shutil.rmtree(target)
+            remove_tree(target, strict=True)
         else:
             target.rmdir()
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -149,7 +149,7 @@ def restore_chain_code(
         chain.materialize(entries, target)
         _checkout(target, ref, commit)
     except GitError:
-        shutil.rmtree(target, ignore_errors=True)
+        remove_tree(target)
         raise
 
 
@@ -167,7 +167,7 @@ def restore_commit(
         chain.materialize(entries, target)
         git(["checkout", "--quiet", "--detach", _peel(target, commit)], cwd=target)
     except GitError:
-        shutil.rmtree(target, ignore_errors=True)
+        remove_tree(target)
         raise
 
 

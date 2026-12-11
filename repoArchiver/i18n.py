@@ -185,6 +185,9 @@ def _catalog_zh() -> dict[str, str]:
             "下载附件 {name} 失败：release 元数据里没有下载地址"
         ),
         "failed to download asset {name}: {detail}": "下载附件 {name} 失败：{detail}",
+        "failed to download asset {name}: digest mismatch": (
+            "下载附件 {name} 失败：内容摘要不匹配"
+        ),
         'bundle not found: "{path}"': '未找到 bundle："{path}"',
         "bundle file(s) missing: {names}": "缺少 bundle 文件：{names}",
         'cannot remove "{path}": {detail}': '无法删除 "{path}"：{detail}',
@@ -230,6 +233,23 @@ def _catalog_zh() -> dict[str, str]:
         "… still working ({seconds}s)": "… 仍在处理（{seconds}s）",
         "writing {name}": "写入 {name}",
         "cloning {source} into a work mirror": "正在 clone {source} 到工作镜像",
+        "fetching updates into the work mirror of {source}": "正在向 {source} 的工作镜像拉取新提交",
+        "cannot refresh the work mirror of {source}; cloning it again": (
+            "无法刷新 {source} 的工作镜像，改为重新 clone"
+        ),
+        'removed {count} leftover mirror(s) of "{archive_id}"': (
+            '已删除 "{archive_id}" 的 {count} 个遗留镜像'
+        ),
+        'could not remove leftover mirror(s) of "{archive_id}": {names}': (
+            '无法删除 "{archive_id}" 的遗留镜像：{names}'
+        ),
+        'removed {count} unfinished mirror clone(s) of "{archive_id}"': (
+            '已删除 "{archive_id}" 的 {count} 个未完成的镜像 clone'
+        ),
+        "unfinished mirror clone(s) left behind: {names}; a clone idle for an hour "
+        "is removed on the next run": (
+            "镜像 clone 未完成的残留：{names}；闲置一小时后的下一次运行会自动清理"
+        ),
         "copying the git directory of {source}": "复制 {source} 的 git 目录",
         "replaying {count} bundle(s)": "重放 {count} 个 bundle",
         "archiving code from {source}": "归档 {source} 的代码",

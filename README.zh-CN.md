@@ -62,6 +62,10 @@ archives/<owner>__<repo>/
 └─ history.jsonl           # 每次有变化的 sync 追加一行
 ```
 
+`archives/.mirrors/<owner>__<repo>/` 是一个跨次保留的工作镜像。刷新时往它里面 fetch，只传输
+归档还缺的对象；已存的 refs 没有变化时，不会重写 `code.bundle`。删掉这个镜像就回收空间。
+旧版本遗留的镜像、以及闲置一小时的中断 clone，会在下一次运行时删掉。
+
 ## 命令
 
 | 命令 | 简写 | 用途 |
@@ -138,6 +142,9 @@ tip 新增的对象。`restore` 先重放 base 再重放增量，用法不变。
 选择器只影响下载。被排除的版本和附件仍留在索引里（`local_path: null`），以后可以补。选择器会写入
 元数据，`sync` 自动沿用。
 
+附件在整次运行范围内最多四个并发。大小已经对上的文件直接跳过；GitHub 的附件还会跟 API 给出的
+摘要比对一次。
+
 ### 平台识别
 
 按主机名识别平台。自建实例的域名不含关键词时，用 `--platform gitea`（或 `gitlab`、`github`、
@@ -159,8 +166,8 @@ repoArchiver sync --dry-run
 ```
 
 `trace` 是同一套刷新的自动版：在 `list`、`inspect`、`restore` 之前执行，只针对远端源。
-失败只打警告，不会阻断你本来要执行的命令。用 `--no-trace` 或 `trace = false` 关掉，
-`trace_interval` 用来节流（例如 `"6h"`）。
+失败只打警告，不会阻断你本来要执行的命令。用 `--no-trace` 或 `trace = false` 关掉。
+`trace_interval` 用来节流：默认 30 分钟一次，设成 `0` 表示每次都跑。
 
 `schedule` 只打印 cron、schtasks 和 systemd 条目，不会安装任何东西。
 
@@ -178,8 +185,8 @@ repoArchiver sync --dry-run
 ### 校验
 
 `verify` 核对元数据与磁盘是否一致：bundle 链能在临时目录重放、refs 计数吻合、release 索引可解析、
-记录的附件存在且大小一致、`state.json` 不与 `meta.json` 矛盾、`history.jsonl` 没有坏行。
-有 error 退出码为 1，warning 不影响，除非加 `--strict`。`--json` 给脚本用。
+记录的附件存在、大小一致，平台给出摘要时还比对摘要、`state.json` 不与 `meta.json` 矛盾、
+`history.jsonl` 没有坏行。有 error 退出码为 1，warning 不影响，除非加 `--strict`。`--json` 给脚本用。
 
 ### 归档位置
 
@@ -211,7 +218,7 @@ repoArchiver restore /data/archives/requests v2.32.3 -d out       # 用路径代
 | `--progress auto`（默认） | 终端上显示进度条与心跳，输出被重定向时静默 |
 | `--progress always` | stderr 不是终端时也报阶段与里程碑 |
 | `--progress never`、`-q` | 只留最终结果 |
-| `--verbose` | 额外转发 git 原始输出 |
+| `--verbose` | 额外转发 git 原始输出，每个进度阶段一行 |
 
 进度只写 stderr，stdout 只有结果。
 
@@ -237,7 +244,7 @@ archives_dir = "archives"   # 相对路径按当前工作目录解析
 language = "en"             # en | zh
 progress = "auto"           # auto | always | never
 trace = true                # 读取类命令执行前刷新被追踪归档
-trace_interval = "6h"       # 给启动时的 trace 节流；0 表示每次都跑
+trace_interval = "6h"       # 给启动时的 trace 节流；默认 30m，0 表示每次都跑
 
 [tokens]                    # 按主机给 token，"*" 是兜底
 "github.com" = "ghp_xxx"
@@ -264,9 +271,7 @@ token 的环境变量兜底：`GITHUB_TOKEN`/`GH_TOKEN`、`GITLAB_TOKEN`、`GITE
 
 - 增量链的自动压实（现在要手动 `compact`）
 - 浅历史归档（`--depth`）：bundle 不支持 shallow，需要另一套布局
-- 附件内容哈希（`verify` 只比大小）
-- 并发下载附件
-- 归档目录移动后重写 `local_path`
+- 平台不提供摘要时的附件内容校验（GitHub 会给出 digest，其他平台 `verify` 只比大小）
 
 设计取舍见 [docs/ROADMAP.md](docs/ROADMAP.md)。
 

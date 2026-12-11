@@ -643,7 +643,7 @@ def _cmd_archives(args: argparse.Namespace, config: layout.Config) -> int:
                     "releases": meta.get("release_count", 0),
                     "size": size,
                     "tracker": state.get("tracker") or "-",
-                    "last_sync": state.get("last_sync_at") or "-",
+                    "last_sync": schedule.last_refresh(state) or "-",
                 }
             )
 
@@ -864,7 +864,14 @@ def _cmd_inspect(args: argparse.Namespace, config: layout.Config) -> int:
     if state:
         print()
         print(tr("tracker state:"))
-        for key in ("tracker", "tracked_at", "last_sync_at", "refs_count", "release_count"):
+        for key in (
+            "tracker",
+            "tracked_at",
+            "last_sync_at",
+            "last_trace_at",
+            "refs_count",
+            "release_count",
+        ):
             if key in state:
                 print(f"  {key}: {state[key]}")
         state_selection = state.get("selection")

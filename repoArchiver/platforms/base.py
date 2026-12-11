@@ -47,16 +47,20 @@ def make_asset(
     url: str | None,
     size: Any = None,
     kind: str = KIND_ASSET,
+    digest: Any = None,
 ) -> dict[str, Any]:
     """Build one normalized asset entry."""
 
-    return {
+    entry: dict[str, Any] = {
         "name": str(name or ""),
         "url": url,
         "size": size if isinstance(size, int) else None,
         "local_path": None,
         "kind": kind,
     }
+    if isinstance(digest, str) and digest.strip():
+        entry["digest"] = digest.strip()
+    return entry
 
 
 def make_release(

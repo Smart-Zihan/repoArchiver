@@ -98,6 +98,21 @@ class ChainTests(ChainTestCase):
         self.assertEqual(code, 0, err)
         self.assertEqual(self.bundles(), ["code.bundle"])
 
+    def test_unchanged_archive_does_not_rewrite_the_bundle(self) -> None:
+        args = ["archive", str(self.repo), "--only-code", "-c", str(self.config)]
+        code, _out, err = self.run_cli(args)
+        self.assertEqual(code, 0, err)
+        bundle = self.archive_dir / "code.bundle"
+        before = bundle.read_bytes()
+        stamp = bundle.stat().st_mtime_ns
+
+        code, _out, err = self.run_cli(args)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(bundle.read_bytes(), before)
+        self.assertEqual(bundle.stat().st_mtime_ns, stamp)
+        self.assertEqual(self.meta()["bundle"], "code.bundle")
+        self.assertNotIn("bundle_chain", self.meta())
+
     def test_sync_appends_an_increment(self) -> None:
         self.archive()
         self.commit_more("two\n")

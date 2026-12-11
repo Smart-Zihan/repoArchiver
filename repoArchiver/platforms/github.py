@@ -61,8 +61,10 @@ class GitHubPlatform(Platform):
         return collected
 
     def source_url(self, tag: str, suffix: str) -> str | None:
-        """codeload URL of a generated source archive."""
+        """codeload URL of a generated source archive; None on Enterprise hosts."""
 
+        if self.ref.host not in GITHUB_HOSTS:
+            return None
         return codeload_url(self.ref.owner, self.ref.repo, tag, suffix)
 
 
@@ -92,7 +94,9 @@ def normalize_release(
             continue
         name = str(asset.get("name") or "")
         url = asset.get("browser_download_url") or asset.get("url")
-        assets.append(make_asset(name, url, asset.get("size"), KIND_ASSET))
+        assets.append(
+            make_asset(name, url, asset.get("size"), KIND_ASSET, asset.get("digest"))
+        )
     normalized = make_release(
         tag_name=release.get("tag_name"),
         name=release.get("name"),

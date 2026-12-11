@@ -350,7 +350,7 @@ def sync_archive(
     outcome.failed_assets = [] if result is None else list(result.asset_failures)
 
     updated = layout.read_state(archive) or dict(state)
-    updated["last_sync_at"] = layout.now_iso()
+    updated["last_trace_at" if event == "trace" else "last_sync_at"] = layout.now_iso()
     layout.write_state(archive, updated)
 
     if outcome.changed:
