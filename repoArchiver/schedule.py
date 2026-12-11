@@ -109,14 +109,30 @@ def _parse_iso(value: object) -> datetime | None:
     return parsed if parsed.tzinfo else parsed.astimezone()
 
 
+def last_refresh(state: dict[str, Any] | None) -> str | None:
+    """Newest of the two timestamps state.json records, as stored."""
+
+    if not state:
+        return None
+    best: tuple[datetime, str] | None = None
+    for key in ("last_sync_at", "last_trace_at"):
+        raw = state.get(key)
+        if not isinstance(raw, str):
+            continue
+        stamp = _parse_iso(raw)
+        if stamp is None:
+            continue
+        if best is None or stamp > best[0]:
+            best = (stamp, raw)
+    return best[1] if best is not None else None
+
+
 def should_trace(state: dict[str, Any] | None, interval_seconds: float) -> bool:
-    """Whether an on-launch trace is due, given the last sync time."""
+    """Whether an on-launch trace is due, given the last refresh."""
 
     if interval_seconds <= 0:
         return True
-    if not state:
-        return True
-    last = _parse_iso(state.get("last_sync_at")) or _parse_iso(state.get("last_trace_at"))
+    last = _parse_iso(last_refresh(state))
     if last is None:
         return True
     age = (datetime.now(UTC) - last).total_seconds()
@@ -124,4 +140,4 @@ def should_trace(state: dict[str, Any] | None, interval_seconds: float) -> bool:
 
 
 
-__all__ = ["SchedulePlan", "plan", "should_trace"]
+__all__ = ["SchedulePlan", "last_refresh", "plan", "should_trace"]

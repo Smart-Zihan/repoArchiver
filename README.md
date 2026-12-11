@@ -66,6 +66,12 @@ archives/<owner>__<repo>/
 └─ history.jsonl           # one line per sync that changed something
 ```
 
+`archives/.mirrors/<owner>__<repo>/` holds a work mirror that survives between runs. A refresh
+fetches into it and transfers only the objects the archive is missing; when the stored refs are
+unchanged, `code.bundle` is not rewritten. Delete the mirror to reclaim the space. Mirrors left by
+earlier versions, and interrupted clones that have been idle for an hour, are removed on the next
+run.
+
 ## Commands
 
 | Command | Short | Purpose |
@@ -145,6 +151,9 @@ and the base is rebuilt with a warning. `compact` folds the chain back into one 
 Selectors affect downloads only. Excluded releases and assets stay in the index with
 `local_path: null`, so they can be fetched later. Selectors are saved, and `sync` reuses them.
 
+Assets download four at a time across all releases in the run. Files whose size already matches
+are skipped, and on GitHub an asset is checked against the digest the API reports.
+
 ### Platforms
 
 The forge is detected from the host name. For a self-hosted instance with an unusual name, pass
@@ -167,7 +176,8 @@ repoArchiver sync --dry-run
 
 `trace` runs the same refresh automatically before `list`, `inspect` and `restore`, for remote
 sources only. A failed trace prints a warning and never blocks the command you asked for. Turn it
-off with `--no-trace` or `trace = false`; `trace_interval` throttles it (for example `"6h"`).
+off with `--no-trace` or `trace = false`. `trace_interval` throttles it: 30 minutes by default, `0`
+runs it every time.
 
 `schedule` prints cron, schtasks and systemd lines. It installs nothing.
 
@@ -188,9 +198,10 @@ off with `--no-trace` or `trace = false`; `trace_interval` throttles it (for exa
 ### Verify
 
 `verify` checks that metadata matches the disk: the bundle chain replays in a scratch clone, ref
-counts agree, the release index parses, recorded assets exist at the recorded size, `state.json`
-does not contradict `meta.json`, and `history.jsonl` has no broken lines. Errors exit 1. Warnings do
-not, unless `--strict`. `--json` prints the report for scripts.
+counts agree, the release index parses, recorded assets exist at the recorded size and at their
+recorded checksum when the platform reports one, `state.json` does not contradict `meta.json`, and
+`history.jsonl` has no broken lines. Errors exit 1. Warnings do not, unless `--strict`. `--json`
+prints the report for scripts.
 
 ### Archive location
 
@@ -223,7 +234,7 @@ archived "psf__requests" -> archives/psf__requests
 | `--progress auto` (default) | bars and heartbeats on a terminal; silent when redirected |
 | `--progress always` | also report stages and milestones when stderr is a pipe |
 | `--progress never`, `-q` | only the final summary |
-| `--verbose` | also forward raw git output |
+| `--verbose` | also forward raw git output, one line per progress phase |
 
 Progress goes to stderr. stdout carries results only.
 
@@ -249,7 +260,7 @@ archives_dir = "archives"   # relative paths resolve against the working directo
 language = "en"             # en | zh
 progress = "auto"           # auto | always | never
 trace = true                # refresh tracked archives before reading commands
-trace_interval = "6h"       # throttle the on-launch trace; 0 = always
+trace_interval = "6h"       # throttle the on-launch trace; default 30m, 0 = always
 
 [tokens]                    # per-host tokens; "*" is the fallback
 "github.com" = "ghp_xxx"
@@ -276,9 +287,8 @@ points at another file, which must exist; a missing default config means default
 
 - automatic compaction of long incremental chains (`compact` is manual)
 - shallow archives (`--depth`): bundles cannot be shallow, a different layout would be needed
-- content checksums for assets (`verify` compares sizes)
-- concurrent asset downloads
-- rewriting `local_path` when an archive directory is moved
+- content checksums where the platform exposes none (GitHub reports a digest; elsewhere `verify`
+  only compares sizes)
 
 See [docs/ROADMAP.md](docs/ROADMAP.md) for the design trade-offs.
 

@@ -19,6 +19,7 @@ MODES = (AUTO, ALWAYS, NEVER)
 
 HEARTBEAT_SECONDS = 5.0
 MILESTONE_STEP = 10  # percentage points between plain-mode git milestones
+RENDER_INTERVAL = 0.1  # seconds between redraws of the same git bar
 _BAR_WIDTH = 20
 
 _PERCENT = re.compile(r"(\d{1,3})%")
@@ -76,6 +77,8 @@ class Reporter:
         self._width = 0
         self._milestones: dict[str, int] = {}
         self._milestone_times: dict[str, float] = {}
+        self._bar_times: dict[str, float] = {}
+        self._bar_percents: dict[str, int] = {}
         self._stop_event: threading.Event | None = None
         self._thread: threading.Thread | None = None
         self._depth = 0
@@ -155,8 +158,8 @@ class Reporter:
             self._stop_heartbeat()
             self._finish_line()
 
-    def git(self, line: str) -> None:
-        """Consume one line of git's --progress output."""
+    def git(self, line: str, final: bool = True) -> None:
+        """Consume one line of git's --progress output; final is False for a CR redraw."""
 
         if not self.enabled:
             return
@@ -164,7 +167,8 @@ class Reporter:
         if not text:
             return
         if self.verbose:
-            self.note(text)
+            if final:
+                self.note(text)
             return
         parsed = parse_git_progress(text)
         if parsed is None:
@@ -173,6 +177,14 @@ class Reporter:
         if not self.interactive:
             self._milestone(phase, percent)
             return
+        if percent < 100:
+            now = time.monotonic()
+            if self._bar_percents.get(phase) == percent:
+                return
+            if now - self._bar_times.get(phase, 0.0) < RENDER_INTERVAL:
+                return
+            self._bar_times[phase] = now
+            self._bar_percents[phase] = percent
         self._bar(phase, percent)
 
     def _milestone(self, phase: str, percent: int) -> None:
@@ -316,11 +328,11 @@ def long_stage(message: str) -> Iterator[None]:
         yield
 
 
-def git_line(line: str) -> None:
+def git_line(line: str, final: bool = True) -> None:
     """Shorthand: feed one git progress line to the active reporter."""
 
     if _ACTIVE is not None:
-        _ACTIVE.git(line)
+        _ACTIVE.git(line, final=final)
 
 
 def normalize_mode(value: Any) -> str:

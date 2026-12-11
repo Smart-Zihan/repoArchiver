@@ -42,7 +42,7 @@ class Config:
     timeout: float = 60.0
     min_interval: float = 0.0
     resume: bool = True
-    trace_interval: float = 0.0
+    trace_interval: float = 1800.0
     language: str | None = None
     progress: str = "auto"
 
@@ -179,7 +179,7 @@ def load_config(explicit: str | os.PathLike[str] | None = None) -> Config:
         raise ConfigError("config key 'timeout' must be a positive number of seconds")
 
     min_interval = parse_duration(data.get("min_interval", 0.0), key="min_interval")
-    trace_interval = parse_duration(data.get("trace_interval", 0.0), key="trace_interval")
+    trace_interval = parse_duration(data.get("trace_interval", 1800.0), key="trace_interval")
 
     raw_language = data.get("language")
     if raw_language is not None and not isinstance(raw_language, str):

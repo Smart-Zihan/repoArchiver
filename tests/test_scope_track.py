@@ -152,7 +152,7 @@ class ReleasesOnlyTests(ScopeTestCase):
         )
         for asset in assets.values():
             self.assertTrue(asset["local_path"], asset["name"])
-            self.assertTrue(Path(asset["local_path"]).is_file())
+            self.assertTrue((self.remote_dir / asset["local_path"]).is_file())
         self.assertEqual(assets["notes.txt"]["kind"], "asset")
         self.assertEqual(assets["demo-v1.0.0.zip"]["kind"], "source")
         self.assertEqual(assets["demo-v1.0.0.tar.gz"]["kind"], "source")

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "repoArchiver"
-version = "0.1.0"
+version = "0.1.1"
 description = "Archive a git repository as a self-contained bundle plus release metadata, keep it current, and restore from it."
 readme = "README.md"
 requires-python = ">=3.11"

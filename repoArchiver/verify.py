@@ -11,7 +11,7 @@ from typing import Any
 from . import chain, http, layout
 from .errors import RepoArchiverError
 from .i18n import tr
-from .releases import read_index
+from .releases import digest_matches, read_index
 
 ERROR = "error"
 WARNING = "warning"
@@ -215,6 +215,15 @@ def _check_releases(
                         "asset-size",
                         f'asset "{name}" is {path.stat().st_size} bytes, '
                         f"the index says {size}",
+                    )
+                )
+            digest = asset.get("digest")
+            if isinstance(digest, str) and digest and not digest_matches(path, digest):
+                problems.append(
+                    Problem(
+                        ERROR,
+                        "asset-digest",
+                        f'asset "{name}" does not match its recorded {digest}',
                     )
                 )
 

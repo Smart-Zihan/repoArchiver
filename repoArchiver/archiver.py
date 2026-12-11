@@ -2,14 +2,23 @@
 
 from __future__ import annotations
 
-import shutil
-import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from . import chain, layout, progress
-from .bundle import create_bundle, git, list_heads, mirror_source, rev_parse_commit
+from .bundle import (
+    STAGING_MAX_AGE,
+    create_bundle,
+    git,
+    leftover_staging,
+    list_heads,
+    mirror_source,
+    remove_tree,
+    rev_parse_commit,
+    staging_age,
+    stale_mirrors,
+)
 from .cutoff import Cutoff, build_snapshot_bundle, filter_releases, resolve_cutoff, select_refs
 from .errors import ArchiveError, warn
 from .http import HttpOptions
@@ -19,7 +28,7 @@ from .refs import ORPHAN_PREFIX, RefRules, bundle_refs_args, select_for_bundle
 from .releases import (
     asset_headers,
     count_assets,
-    download_assets,
+    download_release_assets,
     fetch_releases,
     read_index,
     write_index,
@@ -170,6 +179,8 @@ def _merge_index(
                 continue
             if asset.get("size") is None and isinstance(prior.get("size"), int):
                 asset["size"] = prior["size"]
+            if not asset.get("digest") and isinstance(prior.get("digest"), str):
+                asset["digest"] = prior["digest"]
             local = prior.get("local_path")
             if isinstance(local, str) and local:
                 located = Path(local)
@@ -199,6 +210,7 @@ def _write_state(
         "archived_at": meta["archived_at"],
         "tracked_at": previous.get("tracked_at") or meta["archived_at"],
         "last_sync_at": previous.get("last_sync_at"),
+        "last_trace_at": previous.get("last_trace_at"),
         "refs_count": meta["refs_count"],
         "release_count": meta["release_count"],
     }
@@ -266,23 +278,26 @@ def _archive_code(
     names = bundle_refs_args(selected)
 
     entries = chain.chain_entries(out_dir, old_meta)
-    if request.incremental and entries and entries[0].path.is_file():
-        current = chain.chain_heads(entries)
-        if current == selected:
-            old_chain = old_meta.get("bundle_chain")
-            kept_chain = (
-                [dict(item) for item in old_chain if isinstance(item, dict)]
-                if isinstance(old_chain, list)
-                else []
-            )
-            return _CodeResult(
-                bundle=entries[0].path,
-                bundle_name=str(old_meta.get("bundle") or entries[0].name),
-                refs=current,
-                chain=kept_chain or None,
-                unchanged=True,
-                orphans=orphans,
-            )
+    packed = bool(entries and entries[0].path.is_file())
+    current = chain.chain_heads(entries) if packed else []
+
+    if packed and current == selected and (request.incremental or len(entries) == 1):
+        old_chain = old_meta.get("bundle_chain")
+        kept_chain = (
+            [dict(item) for item in old_chain if isinstance(item, dict)]
+            if isinstance(old_chain, list)
+            else []
+        )
+        return _CodeResult(
+            bundle=entries[0].path,
+            bundle_name=str(old_meta.get("bundle") or entries[0].name),
+            refs=current,
+            chain=kept_chain or None,
+            unchanged=True,
+            orphans=orphans,
+        )
+
+    if request.incremental and packed:
         new_bundle = chain.create_incremental(str(repo), str(out_dir), entries, names)
         if new_bundle is not None:
             extended = entries + [chain.BundleEntry(new_bundle, "incremental")]
@@ -358,6 +373,7 @@ def run_archive(
     repo: Path | None = None
     mirror: Path | None = None
     mirror_root: Path | None = None
+    keep_mirror = False
 
     try:
         if request.wants_code:
@@ -365,11 +381,56 @@ def run_archive(
                 config.archives_dir.mkdir(parents=True, exist_ok=True)
                 mirror_root = config.archives_dir / ".mirrors"
                 mirror_root.mkdir(exist_ok=True)
-                mirror = mirror_root / f"{archive_id}-{uuid.uuid4().hex[:8]}"
+                copy_objects = bool(request.refs.keep_orphans and not host)
+                stale = stale_mirrors(mirror_root, archive_id)
+                for path in stale:
+                    remove_tree(path)
+                removed = [path for path in stale if not path.exists()]
+                if removed:
+                    warn(
+                        tr(
+                            'removed {count} leftover mirror(s) of "{archive_id}"',
+                            count=len(removed),
+                            archive_id=archive_id,
+                        )
+                    )
+                stuck = [path for path in stale if path.exists()]
+                if stuck:
+                    warn(
+                        tr(
+                            'could not remove leftover mirror(s) of "{archive_id}": {names}',
+                            archive_id=archive_id,
+                            names=", ".join(path.name for path in stuck),
+                        )
+                    )
+                unfinished = leftover_staging(mirror_root, archive_id)
+                dead = [path for path in unfinished if staging_age(path) >= STAGING_MAX_AGE]
+                for path in dead:
+                    remove_tree(path)
+                if dead:
+                    warn(
+                        tr(
+                            'removed {count} unfinished mirror clone(s) of "{archive_id}"',
+                            count=len(dead),
+                            archive_id=archive_id,
+                        )
+                    )
+                alive = [path for path in unfinished if path.exists()]
+                if alive:
+                    warn(
+                        tr(
+                            "unfinished mirror clone(s) left behind: {names}; a clone idle "
+                            "for an hour is removed on the next run",
+                            names=", ".join(path.name for path in alive),
+                        )
+                    )
+                mirror = mirror_root / archive_id
+                keep_mirror = not copy_objects
                 mirror_source(
                     request.source,
                     mirror,
-                    copy_objects=request.refs.keep_orphans and not host,
+                    copy_objects=copy_objects,
+                    reuse=keep_mirror,
                 )
                 repo = mirror
             else:
@@ -445,8 +506,8 @@ def run_archive(
             progress.stage(tr("archiving code from {source}", source=request.source))
             code = _archive_code(repo, out_dir, request, cutoff, old_meta)
     finally:
-        if mirror is not None:
-            shutil.rmtree(mirror, ignore_errors=True)
+        if mirror is not None and not keep_mirror:
+            remove_tree(mirror)
         if mirror_root is not None:
             try:
                 mirror_root.rmdir()
@@ -461,16 +522,7 @@ def run_archive(
 
         if with_assets:
             headers = asset_headers(request.source, token=token, platform=platform_name)
-            wanted = [
-                str(release.get("tag_name"))
-                for release in releases
-                if isinstance(release.get("tag_name"), str)
-                and request.selection.allows_release(str(release.get("tag_name")))
-            ]
-            if wanted:
-                progress.stage(
-                    tr("downloading assets of {count} release(s)", count=len(wanted))
-                )
+            pairs: list[tuple[str, Path]] = []
             for release in releases:
                 tag = release.get("tag_name")
                 if not isinstance(tag, str) or not tag:
@@ -478,16 +530,21 @@ def run_archive(
                 if not request.selection.allows_release(tag):
                     continue
                 asset_dir = out_dir / "releases" / "assets" / layout.safe_component(tag, "tag")
-                asset_failures += download_assets(
-                    releases,
-                    tag,
-                    asset_dir,
-                    token=token,
-                    repo_name=repo_name,
-                    selection=request.selection,
-                    headers=headers,
-                    options=options,
+                pairs.append((tag, asset_dir))
+            if pairs:
+                progress.stage(
+                    tr("downloading assets of {count} release(s)", count=len(pairs))
                 )
+            asset_failures += download_release_assets(
+                releases,
+                pairs,
+                token=token,
+                repo_name=repo_name,
+                selection=request.selection,
+                headers=headers,
+                options=options,
+                archive_dir=out_dir,
+            )
             write_index(releases, index_path)
     else:
         if old_index:

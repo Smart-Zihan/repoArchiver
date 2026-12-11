@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from . import tags
-from .bundle import git, list_heads, rev_parse_commit
+from .bundle import git, list_heads, ref_objects, rev_parse_commit
 from .errors import ArchiveError, warn
 from .i18n import tr
 from .releases import find_release
@@ -218,6 +218,13 @@ def _repoint(repo: Path, ref: str, commit: str) -> None:
     git(["update-ref", ref, commit], cwd=repo)
 
 
+def _restore_refs(repo: Path, refs: list[tuple[str, str]], originals: dict[str, str]) -> None:
+    """Point every ref back at the object it held before the snapshot."""
+
+    for commit, ref in refs:
+        git(["update-ref", ref, originals.get(ref, commit)], cwd=repo, check=False)
+
+
 def build_snapshot_bundle(
     repo: str | os.PathLike[str],
     out_path: str | os.PathLike[str],
@@ -230,6 +237,7 @@ def build_snapshot_bundle(
     if not refs:
         raise ArchiveError("no refs to snapshot")
 
+    originals = ref_objects(str(repository), [ref for _commit, ref in refs])
     for commit, ref in refs:
         snapshot = _snapshot_commit(repository, commit, ref)
         _repoint(repository, ref, snapshot)
@@ -246,6 +254,7 @@ def build_snapshot_bundle(
         os.replace(temp_path, target)
     finally:
         temp_path.unlink(missing_ok=True)
+        _restore_refs(repository, refs, originals)
 
     heads = list_heads(target)
     if not heads:

@@ -18,9 +18,9 @@ progress = "auto"
 # Refresh tracked archives before reading commands (list / inspect / restore).
 trace = true
 
-# Throttle the on-launch trace: skip it when the last sync is younger than
-# this. Accepts "30m", "6h", "1d" or a number of seconds. 0 = always.
-trace_interval = "0"
+# Throttle the on-launch trace: skip it when the last refresh is younger than
+# this. Accepts "30m", "6h", "1d" or a number of seconds. Default 30m; 0 = always.
+trace_interval = "30m"
 
 # --- authentication -------------------------------------------------------
 # Tokens only raise rate limits and unlock private repositories; public

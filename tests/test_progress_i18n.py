@@ -126,6 +126,17 @@ class ReporterTests(unittest.TestCase):
         reporter.close()
         self.assertIn("remote: Enumerating objects: 12, done.", stream.getvalue())
 
+    def test_verbose_prints_one_line_per_phase(self) -> None:
+        stream = io.StringIO()
+        reporter = progress.Reporter(progress.ALWAYS, stream, verbose=True)
+        for percent in range(101):
+            reporter.git(f"remote: Counting objects: {percent:3d}% ({percent}/1402)", final=False)
+        reporter.git("remote: Counting objects: 100% (1402/1402), done.", final=True)
+        reporter.close()
+        lines = [line for line in stream.getvalue().splitlines() if line.strip()]
+        self.assertEqual(len(lines), 1)
+        self.assertIn("done.", lines[0])
+
     def test_no_heartbeat_without_a_terminal(self) -> None:
         stream = io.StringIO()
         reporter = progress.Reporter(progress.ALWAYS, stream)

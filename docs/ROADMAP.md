@@ -12,6 +12,8 @@
 - Tracking (`-t/--tracker`), `sync`, on-launch `trace`, `trace_interval`, `schedule`.
 - `verify` consistency checks and `history.jsonl`.
 - Progress reporting, English/Chinese interface, archives outside the default root.
+- A work mirror kept between runs, so a refresh fetches instead of cloning again.
+- Concurrent asset downloads, and digest checks where the platform reports one.
 
 ## Trade-offs
 
@@ -29,8 +31,8 @@ remote usually has no unreachable objects to preserve.
 **Bitbucket downloads have no version.** They live at repository level, so they are stored as one
 entry without a date and are skipped by `--since`.
 
-**`verify` compares sizes, not content.** A truncated file is caught; a same-sized corruption is
-not. Content manifests are not implemented.
+**`verify` compares sizes and, where the platform reports it, the digest.** A truncated file is
+caught; a same-sized corruption on a platform without a digest is not.
 
 **Selectors never hide metadata.** Excluded releases and assets stay in `index.json` with
 `local_path: null`, so `sync` can fetch them later. Ref rules are different: excluded refs are not
@@ -40,9 +42,7 @@ stored at all.
 
 - automatic compaction of long chains
 - shallow archives (`--depth`)
-- content checksums for assets
-- concurrent asset downloads
-- rewriting `local_path` when an archive directory moves
+- content checksums on platforms that report no digest
 - a migration command for archives produced by 1.x (reading them works, they are not rewritten)
 
 ## Ideas, not commitments
